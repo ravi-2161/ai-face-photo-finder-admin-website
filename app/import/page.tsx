@@ -477,7 +477,7 @@ export default function AdminImportPage() {
                   </div>
 
                   {activeJob.last_error && (
-                    <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    <p className="mt-3 line-clamp-3 break-all rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
                       {activeJob.last_error}
                     </p>
                   )}
@@ -576,11 +576,12 @@ export default function AdminImportPage() {
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <div>
                   <p className="font-medium">
-                    Live Google OAuth credentials required
+                    Not connected (optional for shared links)
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-amber-800">
-                    {driveStatus?.message ??
-                      "This console never simulates a Drive connection. Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, and TOKEN_ENCRYPTION_KEY in backend/.env."}
+                    Public &quot;Anyone with the link&quot; Drive folders and files
+                    import without connecting. Connect a Google account only for
+                    private folders. {driveStatus?.message ?? ""}
                   </p>
                 </div>
               </div>
@@ -637,9 +638,7 @@ export default function AdminImportPage() {
                   />
                   <Button
                     loading={importing}
-                    disabled={
-                      !driveStatus?.connected || !folderId.trim() || !selectedEventId
-                    }
+                    disabled={!folderId.trim() || !selectedEventId}
                     onClick={handleStartDriveImport}
                   >
                     Start Import & Indexing
