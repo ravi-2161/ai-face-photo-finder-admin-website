@@ -4,6 +4,7 @@ export interface HealthStatus {
   environment: string;
   supabase_configured: boolean;
   google_drive_configured: boolean;
+  google_photos_configured?: boolean;
   face_model_configured: boolean;
   face_model_name: string;
   face_model_version: string;
@@ -51,6 +52,13 @@ export interface DriveStatus {
   required_scopes: string;
   message: string;
   google_email?: string | null;
+}
+
+export interface GooglePhotosStatus {
+  configured: boolean;
+  source: string;
+  supported_hosts: string[];
+  message: string;
 }
 
 export interface DriveImportJob {

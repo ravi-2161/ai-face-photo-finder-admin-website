@@ -4,6 +4,7 @@ import type {
   DriveStatus,
   EventFormPayload,
   EventItem,
+  GooglePhotosStatus,
   HealthStatus,
 } from "@/types";
 
@@ -110,6 +111,29 @@ export const adminApi = {
     request<DriveImportJob>(
       "/api/admin/drive/import",
       { method: "POST", body: JSON.stringify(payload) },
+      token
+    ),
+  getGooglePhotosStatus: (token: string) =>
+    request<GooglePhotosStatus>("/api/admin/photos/status", {}, token),
+  startGooglePhotosImport: (
+    token: string,
+    payload: { event_id: string; album_url: string }
+  ) =>
+    request<DriveImportJob>(
+      "/api/admin/photos/import",
+      { method: "POST", body: JSON.stringify(payload) },
+      token
+    ),
+  getGooglePhotosJob: (token: string, jobId: string) =>
+    request<DriveImportJob>(
+      `/api/admin/photos/jobs/${encodeURIComponent(jobId)}`,
+      {},
+      token
+    ),
+  listGooglePhotosJobs: (token: string, eventId: string) =>
+    request<DriveImportJob[]>(
+      `/api/admin/photos/jobs?event_id=${encodeURIComponent(eventId)}`,
+      {},
       token
     ),
 };

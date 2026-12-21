@@ -21,7 +21,7 @@ import { useToast } from "@/hooks/useToast";
 const navItems = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/events", label: "Events", icon: CalendarDays },
-  { href: "/import", label: "Drive Import", icon: HardDriveDownload },
+  { href: "/import", label: "Import Photos", icon: HardDriveDownload },
 ];
 
 export function AdminShell({
