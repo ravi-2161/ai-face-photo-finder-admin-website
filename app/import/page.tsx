@@ -7,7 +7,6 @@ import {
   Images,
   ShieldCheck,
   AlertTriangle,
-  RefreshCw,
   CheckCircle2,
   FolderOpen,
   QrCode,
@@ -244,8 +243,9 @@ export default function AdminImportPage() {
         event_id: selectedEventId,
         drive_folder_id: folderId.trim(),
       });
+      setActiveJob(job);
       showToast(
-        `Drive import job queued (${job.job_id.slice(0, 8)}).`,
+        "Google Drive import started. Photos will appear as they are indexed.",
         "success"
       );
     } catch (err) {
@@ -591,16 +591,6 @@ export default function AdminImportPage() {
                 <FolderOpen className="h-4 w-4" />
                 Connect Google Account
               </Button>
-              <Button
-                variant="secondary"
-                disabled={!driveStatus?.connected}
-                onClick={() =>
-                  showToast("Connect a Drive account to sync folders.", "info")
-                }
-              >
-                <RefreshCw className="h-4 w-4" />
-                Refresh Folders
-              </Button>
             </div>
 
             <div className="mt-8 space-y-4 border-t border-zinc-100 pt-6">
@@ -642,7 +632,7 @@ export default function AdminImportPage() {
                     type="text"
                     value={folderId}
                     onChange={(e) => setFolderId(e.target.value)}
-                    placeholder="Paste Drive folder ID (e.g., 1A2b3C4d5E...)"
+                    placeholder="Paste Drive folder link or ID (https://drive.google.com/drive/folders/...)"
                     className="h-10 flex-1 rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                   />
                   <Button
