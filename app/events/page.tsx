@@ -16,6 +16,8 @@ import {
   ExternalLink,
   CheckCircle2,
   AlertTriangle,
+  Images,
+  ScanFace,
 } from "lucide-react";
 import { AdminShell } from "@/components/AdminShell";
 import { Card } from "@/components/ui/Card";
@@ -26,7 +28,7 @@ import { useToast } from "@/hooks/useToast";
 import { adminApi } from "@/services/api";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { formatDate, USER_WEBSITE_URL } from "@/lib/utils";
-import type { EventFormPayload, EventItem } from "@/types";
+import type { DriveImportJob, EventFormPayload, EventItem } from "@/types";
 
 const emptyForm: EventFormPayload = {
   event_name: "",
@@ -34,7 +36,7 @@ const emptyForm: EventFormPayload = {
   cover_image: "",
   event_date: "",
   drive_folder_id: "",
-  is_public: false,
+  is_public: true,
 };
 
 export default function AdminEventsPage() {
@@ -57,11 +59,33 @@ export default function AdminEventsPage() {
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
 
+  // Latest import job per event, so each event card can show live progress.
+  const [eventJobs, setEventJobs] = useState<Record<string, DriveImportJob>>({});
+
+  const loadEventJobs = async (accessToken: string, list: EventItem[]) => {
+    const entries = await Promise.all(
+      list.map(async (ev) => {
+        try {
+          const jobs = await adminApi.listGooglePhotosJobs(accessToken, ev.id);
+          return [ev.id, jobs[0] ?? null] as const;
+        } catch {
+          return [ev.id, null] as const;
+        }
+      })
+    );
+    const map: Record<string, DriveImportJob> = {};
+    for (const [eventId, job] of entries) {
+      if (job) map[eventId] = job;
+    }
+    setEventJobs(map);
+  };
+
   const loadEvents = async (accessToken: string) => {
     try {
       const list = await adminApi.listEvents(accessToken);
       setEvents(list);
       setNotice(null);
+      await loadEventJobs(accessToken, list);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Failed to load events.");
     } finally {
@@ -90,6 +114,44 @@ export default function AdminEventsPage() {
       active = false;
     };
   }, []);
+
+  // Poll active import jobs so the event cards update live.
+  useEffect(() => {
+    if (!token) return;
+    const activeJobs = Object.values(eventJobs).filter(
+      (job) => job.status === "queued" || job.status === "running"
+    );
+    if (activeJobs.length === 0) return;
+    let stopped = false;
+    const interval = window.setInterval(async () => {
+      for (const job of activeJobs) {
+        try {
+          const updated = await adminApi.getGooglePhotosJob(token, job.job_id);
+          if (stopped) return;
+          setEventJobs((prev) => ({ ...prev, [updated.event_id]: updated }));
+          if (updated.status === "completed") {
+            showToast(
+              `Import completed: ${updated.imported_files} photos and ${updated.faces_detected} faces indexed.`,
+              "success"
+            );
+            await loadEvents(token);
+          } else if (updated.status === "failed" || updated.status === "partial") {
+            showToast(
+              `Import ${updated.status}. ${updated.last_error ?? "Check the event card for details."}`,
+              "error"
+            );
+          }
+        } catch {
+          // transient error: keep polling
+        }
+      }
+    }, 2500);
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, eventJobs]);
 
   const openCreate = () => {
     setEditingId(null);
@@ -131,12 +193,43 @@ export default function AdminEventsPage() {
       if (editingId) {
         await adminApi.updateEvent(token, editingId, payload);
         showToast("Event updated.", "success");
+        setFormOpen(false);
+        await loadEvents(token);
       } else {
-        await adminApi.createEvent(token, payload);
-        showToast("Event created with secure public link.", "success");
+        const created = await adminApi.createEvent(token, payload);
+        const source = (payload.drive_folder_id ?? "").trim();
+        setFormOpen(false);
+        if (source) {
+          try {
+            const isGooglePhotos =
+              /photos\.app\.goo\.gl|photos\.google\.com\/share/i.test(source);
+            const job = isGooglePhotos
+              ? await adminApi.startGooglePhotosImport(token, {
+                  event_id: created.id,
+                  album_url: source,
+                })
+              : await adminApi.startDriveImport(token, {
+                  event_id: created.id,
+                  drive_folder_id: source,
+                });
+            setEventJobs((prev) => ({ ...prev, [created.id]: job }));
+            showToast(
+              "Event created - importing photos and indexing faces...",
+              "success"
+            );
+          } catch (err) {
+            showToast(
+              `Event created, but the import could not start: ${
+                err instanceof Error ? err.message : "unknown error"
+              }`,
+              "error"
+            );
+          }
+        } else {
+          showToast("Event created with secure public link.", "success");
+        }
+        await loadEvents(token);
       }
-      setFormOpen(false);
-      await loadEvents(token);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not save event.", "error");
     } finally {
@@ -223,6 +316,40 @@ export default function AdminEventsPage() {
 
   const activeQrUrl = qrEvent ? `${USER_WEBSITE_URL}/event/${qrEvent.public_token}` : "";
 
+  const jobStage = (
+    job: DriveImportJob
+  ): "PENDING" | "IMPORTING" | "INDEXING" | "COMPLETED" | "FAILED" => {
+    if (job.status === "queued") return "PENDING";
+    if (job.status === "running") {
+      return job.imported_files > 0 ? "INDEXING" : "IMPORTING";
+    }
+    if (job.status === "completed") return "COMPLETED";
+    return "FAILED";
+  };
+
+  const stageBadgeVariant = (stage: string) => {
+    if (stage === "COMPLETED") return "success" as const;
+    if (stage === "FAILED") return "danger" as const;
+    if (stage === "PENDING") return "warning" as const;
+    return "brand" as const;
+  };
+
+  const jobPercent = (job: DriveImportJob) => {
+    if (job.status === "completed") return 100;
+    if (!job.total_files) return 0;
+    const done =
+      job.imported_files +
+      job.skipped_duplicates +
+      job.invalid_files +
+      job.failed_files;
+    return Math.min(100, Math.round((done / job.total_files) * 100));
+  };
+
+  const isImportActive = (eventId: string) => {
+    const job = eventJobs[eventId];
+    return Boolean(job && (job.status === "queued" || job.status === "running"));
+  };
+
   return (
     <AdminShell
       title="Events"
@@ -271,7 +398,8 @@ export default function AdminEventsPage() {
                       {ev.event_name}
                     </h3>
                     <p className="mt-0.5 text-xs text-zinc-500">
-                      {formatDate(ev.event_date)}
+                      {formatDate(ev.event_date)} · Created{" "}
+                      {new Date(ev.created_at).toLocaleDateString()}
                     </p>
                   </div>
                   <Badge variant={ev.is_public ? "success" : "neutral"}>
@@ -292,10 +420,73 @@ export default function AdminEventsPage() {
                   </p>
                 )}
                 <div className="mt-4 flex flex-wrap gap-3 text-xs text-zinc-500">
-                  <span>Photos: {ev.photo_count}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Images className="h-3.5 w-3.5" /> Photos: {ev.photo_count}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ScanFace className="h-3.5 w-3.5" /> Faces: {ev.face_count}
+                  </span>
                   <span>Processed: {ev.processed_count}</span>
-                  <span>Faces: {ev.face_count}</span>
                 </div>
+
+                {eventJobs[ev.id] &&
+                  (() => {
+                    const job = eventJobs[ev.id];
+                    const stage = jobStage(job);
+                    const percent = jobPercent(job);
+                    return (
+                      <div className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                            Import status
+                          </span>
+                          <Badge variant={stageBadgeVariant(stage)}>{stage}</Badge>
+                        </div>
+                        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-zinc-200">
+                          <div
+                            className={`h-2 rounded-full ${
+                              stage === "FAILED"
+                                ? "bg-rose-500"
+                                : stage === "COMPLETED"
+                                  ? "bg-emerald-500"
+                                  : "bg-indigo-600"
+                            }`}
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                        <p className="mt-1 text-right text-[11px] font-medium text-zinc-500">
+                          {percent}%
+                        </p>
+                        <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] text-zinc-600 sm:grid-cols-3">
+                          {(
+                            [
+                              ["Total", job.total_files],
+                              ["Imported", job.imported_files],
+                              ["Duplicates", job.skipped_duplicates],
+                              ["Invalid", job.invalid_files],
+                              ["Failed", job.failed_files],
+                              ["Faces", job.faces_detected],
+                            ] as const
+                          ).map(([label, value]) => (
+                            <div
+                              key={label}
+                              className="rounded-lg bg-white px-2 py-1.5"
+                            >
+                              <span className="block text-zinc-400">{label}</span>
+                              <span className="font-semibold text-zinc-800">
+                                {value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        {job.last_error && stage === "FAILED" && (
+                          <p className="mt-2 line-clamp-3 break-all text-[11px] text-rose-700">
+                            {job.last_error}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
               </div>
 
               <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-4">
@@ -310,11 +501,27 @@ export default function AdminEventsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={isImportActive(ev.id)}
+                  title={
+                    isImportActive(ev.id)
+                      ? "The QR code becomes available when importing and indexing finish."
+                      : undefined
+                  }
                   onClick={() => openQr(ev)}
                 >
                   <QrCode className="h-3.5 w-3.5" />
                   QR Code
                 </Button>
+                <a
+                  href={`${USER_WEBSITE_URL}/event/${ev.public_token}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Button variant="secondary" size="sm">
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    View Event
+                  </Button>
+                </a>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -344,7 +551,7 @@ export default function AdminEventsPage() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editingId ? "Edit Event" : "Create Event"}
-        description="Configure event details, cover image URL, and Google Drive folder / Google Photos album source."
+        description="Enter event details and paste a Google Drive or Google Photos link - the event is created and its photos are imported and face-indexed automatically."
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div>
@@ -389,7 +596,7 @@ export default function AdminEventsPage() {
             </div>
             <div>
               <label className="block text-sm font-medium text-zinc-700">
-                Photo Source (Drive Folder ID or Google Photos Album Link)
+                Photo Source (Google Drive or Google Photos link)
               </label>
               <input
                 type="text"
@@ -397,7 +604,7 @@ export default function AdminEventsPage() {
                 onChange={(e) =>
                   setForm({ ...form, drive_folder_id: e.target.value })
                 }
-                placeholder="1AbCdEf... or https://photos.app.goo.gl/..."
+                placeholder="https://photos.app.goo.gl/... or https://drive.google.com/drive/folders/..."
                 className="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
@@ -435,7 +642,11 @@ export default function AdminEventsPage() {
               Cancel
             </Button>
             <Button type="submit" loading={saving}>
-              {editingId ? "Save Changes" : "Create Event"}
+              {editingId
+                ? "Save Changes"
+                : form.drive_folder_id?.trim()
+                  ? "Create Event & Import Photos"
+                  : "Create Event"}
             </Button>
           </div>
         </form>

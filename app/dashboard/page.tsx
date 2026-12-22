@@ -81,10 +81,10 @@ export default function AdminDashboardPage() {
       subtitle="Monitor events, imported photo libraries, face indexing, and visitor activity."
       action={
         <div className="flex flex-wrap gap-2.5">
-          <Link href="/import">
+          <Link href="/events">
             <Button variant="secondary" size="sm">
               <HardDriveDownload className="h-4 w-4" />
-              Import from Drive
+              Create Event
             </Button>
           </Link>
           <Link href="/events">

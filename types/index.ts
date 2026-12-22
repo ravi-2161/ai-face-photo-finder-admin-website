@@ -71,5 +71,6 @@ export interface DriveImportJob {
   skipped_duplicates: number;
   invalid_files: number;
   failed_files: number;
+  faces_detected: number;
   last_error?: string | null;
 }
